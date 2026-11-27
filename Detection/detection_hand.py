@@ -240,17 +240,19 @@ if __name__ == "__main__":
     import cv2
 
     det = HandDetector()
-    cap = cv2.VideoCapture(1)
+    cap = cv2.VideoCapture(0)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
     while True:
         ok, frame = cap.read()
         if not ok:
-            frame = None
-        pos = det.detect(frame)
-        if frame is None:
             continue
+        pos = det.detect(frame)
+        if pos is not None:
+                print(f"Coordonnées de l'index : x={pos[0]}, y={pos[1]}")
+        else:
+                print("Aucune main détectée")
 
         if det.last_landmarks:
             for (x, y) in det.last_landmarks:
@@ -262,6 +264,7 @@ if __name__ == "__main__":
         cv2.putText(frame, det.state, (40, 27), cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
 
         cv2.imshow("Hand detection (MediaPipe)", frame)
+        
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
         if cv2.getWindowProperty(
