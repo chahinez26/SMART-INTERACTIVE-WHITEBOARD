@@ -23,6 +23,11 @@ while True:
     key = cv2.waitKey(30) & 0xFF
     if key in (ord("q"), 27):
         break
+    if cv2.getWindowProperty(
+                "TEST 2 - Whiteboard canvas", cv2.WND_PROP_VISIBLE
+            ) < 1:
+                print("Camera window closed.")
+                break
     if key in (ord("f"), ord("F")):
         fullscreen = not fullscreen
         mode = cv2.WINDOW_FULLSCREEN if fullscreen else cv2.WINDOW_NORMAL

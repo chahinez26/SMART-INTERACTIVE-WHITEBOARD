@@ -29,7 +29,7 @@ import numpy as np
 from calibration import load_calibration, transform_point
 
 
-CONFIG_PATH = Path("config.json")
+CONFIG_PATH = Path("Calibration\config.json")
 with CONFIG_PATH.open("r", encoding="utf-8") as f:
     CONFIG = json.load(f)
 

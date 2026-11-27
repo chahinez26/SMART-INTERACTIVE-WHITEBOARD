@@ -22,8 +22,8 @@ __pycache__/
 !.env.example
 
 # Résultats de calibration générés
-Calibration/calibration_data.json
-calibration_data.json
+#Calibration/calibration_data.json
+#calibration_data.json
 
 # Fichiers système
 .DS_Store
