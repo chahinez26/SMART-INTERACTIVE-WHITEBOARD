@@ -286,6 +286,11 @@ if __name__ == "__main__":
         k = cv2.waitKey(1) & 0xFF
         if k == ord("q"):
             break
+        if cv2.getWindowProperty(
+            win, cv2.WND_PROP_VISIBLE
+        ) < 1:
+            print("Camera window closed.")
+            break
         if k == ord("s"):
             det.save()
             print("Parametres sauvegardes :", det.params)

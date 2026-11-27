@@ -189,17 +189,34 @@ class HandDetector:
         return (tx, ty)
 
     # --- interface publique --------------------------------------------
+    
     def detect(self, frame):
-        """frame BGR -> (x, y) en pixels caméra, ou None. Ne lève jamais d'exception."""
-        if not validate_frame(frame):
-            self.state, self.found = BAD_FRAME, False
-            return self.stab.pos if self.stab.pos is not None and self.stab.lost < self.stab.max_lost \
-                else None
+     """
+     Reçoit une image BGR.
+     Retourne :
+        (x_pixel, y_pixel) si une main est détectée.
+        None si aucune main n'est détectée ou si l'image est invalide.
+     """
 
-        pos, state = self.stab.update(self._raw_measure(frame))
-        self.state = state
-        self.found = state in (TRACKING, HOLDING)
-        return pos
+     if not validate_frame(frame):
+        self.state = BAD_FRAME
+        self.found = False
+        return None
+
+     raw_position = self._raw_measure(frame)
+     pos, state = self.stab.update(raw_position)
+     self.state = state
+ 
+     # On ne retourne une position que si la main
+     # est réellement détectée dans cette image.
+     if state != TRACKING:
+        self.found = False
+        return None
+
+     self.found = True
+     # Conversion en coordonnées entières (pixels)
+     return (int(round(pos[0])), int(round(pos[1])))
+
 
     def detect_screen(self, frame, calib):
         """
@@ -223,7 +240,7 @@ if __name__ == "__main__":
     import cv2
 
     det = HandDetector()
-    cap = cv2.VideoCapture(0)
+    cap = cv2.VideoCapture(1)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
 
@@ -246,6 +263,11 @@ if __name__ == "__main__":
 
         cv2.imshow("Hand detection (MediaPipe)", frame)
         if cv2.waitKey(1) & 0xFF == ord("q"):
+            break
+        if cv2.getWindowProperty(
+            "Hand detection (MediaPipe)", cv2.WND_PROP_VISIBLE
+        ) < 1:
+            print("Camera window closed.")
             break
 
     det.close()
