@@ -30,7 +30,7 @@ import numpy as np
 from calibration import compute_homography, save_calibration
 
 
-CONFIG_PATH = Path("Calibration\config.json")
+CONFIG_PATH = Path(r"Calibration\config.json")
 with CONFIG_PATH.open("r", encoding="utf-8") as f:
     CONFIG = json.load(f)
 

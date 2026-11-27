@@ -10,8 +10,15 @@ How to use:
 2. The camera must see the projected crosses.
 3. Run this script.
 4. Click the nine crosses in the camera image in row-major order:
-   top-left, top-centre, top-right, middle-left, centre, middle-right,
-   bottom-left, bottom-centre, bottom-right.
+    1-top-left 
+    2-top-centre
+    3-top-right
+    4-middle-left
+    5-centre
+    6-middle-right,
+    7-bottom-left, 
+    8-bottom-centre, 
+    9-bottom-right.
 5. The script maps each camera click to canvas coordinates and compares
    it with the expected canvas position.
 

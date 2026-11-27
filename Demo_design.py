@@ -212,7 +212,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.setWindowTitle("Smart Board")
-        self.resize(1360, 820)
+        # self.resize(1360, 820)
         self.vision_open = False
         self.vision_buttons = {}
 
@@ -2366,7 +2366,19 @@ class MainWindow(QMainWindow):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     apply_theme(app)
+    """"
     window = MainWindow()
     window.show()
+    """
+    window = MainWindow()
+    window.showMaximized()
 
+    # Laisser Qt calculer les dimensions réelles des widgets
+    app.processEvents()
+
+    print("Résolution de l'écran :", window.screen().size().width(),
+        "x", window.screen().size().height())
+
+    print("Dimensions réelles du tableau blanc :",
+        window.canvas.width(), "x", window.canvas.height())
     sys.exit(app.exec())
