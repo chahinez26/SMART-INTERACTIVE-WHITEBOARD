@@ -1221,12 +1221,23 @@ class MainWindow(QMainWindow):
 
      super().resizeEvent(event)
      if hasattr(self, "pointer_overlay"):
-
-        self.pointer_overlay.setGeometry(
-            self.root_widget.rect()
-        )
+        self.pointer_overlay.setGeometry(self.root_widget.rect())
         self.pointer_overlay.raise_()
-           
+     if hasattr(self, "root_widget"):
+        print("Root widget:",self.root_widget.width(),"x",self.root_widget.height())
+
+    def showEvent(self, event):
+
+     super().showEvent(event)
+
+     screen = self.windowHandle().screen()
+
+     if screen:
+        print(
+            "Écran actif:",
+            screen.name(),
+            screen.geometry()
+        )    
 # Fonctionalite :
     #fonctionali 1
     def apply_color_conversion(self, conversion, image_index):
