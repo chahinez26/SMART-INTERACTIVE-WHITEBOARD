@@ -1,0 +1,5 @@
+py -3.12 -m venv vision_project
+.\vision_project\Scripts\Activate.ps1
+pip install -r requirements.txt
+
+python .\Demo_design_calibration_integrated.py
