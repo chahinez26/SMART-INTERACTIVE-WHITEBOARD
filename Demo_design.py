@@ -1,7 +1,7 @@
 import sys
 import cv2
 from pathlib import Path
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QTimer
 from PyQt6.QtGui import ( QPainter, QPen, QColor, QPixmap, QImage , QPainterPath,QFont )
 from PyQt6.QtWidgets import ( QApplication, QMainWindow, QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QStackedWidget, QPushButton, QFileDialog, QMessageBox, QButtonGroup, QMenu, QDockWidget, QSlider,QGroupBox ,QSpinBox, QLineEdit, QFormLayout )
 from Design import *
@@ -13,7 +13,12 @@ from Fonctionalite.filtering_edge_detection import *
 from pdf_page import PdfViewer
 from Canvas import *
 from Calibration.Config_mage import read_config, update_config
+from Detection.detection_hand import HandDetector
 
+from Calibration.calibration import (
+    load_calibration,
+    camera_to_canvas
+)
 
 class HistogramWidget(QWidget):
 
@@ -205,6 +210,67 @@ class HistogramWidget(QWidget):
 
         painter.end()
 
+# dessiner un widget transparent qui couvre le centralWidget() 
+# toute la zone de l'application contenant la sidebar, la toolbar et la page active.
+class HandPointerOverlay(QWidget):
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.position = None
+
+        # Transparent background
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True
+        )
+
+        # Do not block mouse events
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents,
+            True
+        )
+
+        self.setStyleSheet("background: transparent;")
+
+        self.setGeometry(parent.rect())
+        self.show()
+        self.raise_()
+
+    def set_pointer_position(self, position):
+
+        self.position = position
+        self.update()
+
+    def paintEvent(self, event):
+
+        if self.position is None:
+            return
+
+        painter = QPainter(self)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        x, y = self.position
+
+        painter.setPen(
+            QPen(QColor("#EF4444"), 3)
+        )
+
+        painter.setBrush(
+            QColor(239, 68, 68, 80)
+        )
+
+        painter.drawEllipse(
+            int(x - 10),
+            int(y - 10),
+            20,
+            20
+        )
+
+        painter.end()
 
 class MainWindow(QMainWindow):
 
@@ -219,13 +285,26 @@ class MainWindow(QMainWindow):
         root = QWidget()
         root.setObjectName("Root")
         self.setCentralWidget(root)
+        self.root_widget = root
 
         layout = QHBoxLayout(root)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
-        layout.addWidget(self._build_sidebar())
-        layout.addWidget(self._build_workspace(), 1)
+        self.sidebar = self._build_sidebar()
+        layout.addWidget(self.sidebar)
+
+        self.workspace = self._build_workspace()
+        layout.addWidget(self.workspace, 1)
+
+        # PDF fullscreen state
+        self._pdf_fullscreen = False
+        self._fullscreen_was_maximized = False
+
+        # Connect PDF fullscreen button
+        self.pdf_viewer.fullscreen_requested.connect(
+            self.toggle_pdf_fullscreen
+        )
 
         self.active_vision_tool = None
 
@@ -260,6 +339,23 @@ class MainWindow(QMainWindow):
         self.enhancement_reset_button.clicked.connect(self.reset_brightness_contrast)
 
         self.go("vision")
+
+        # Global hand pointer overlay
+        self.pointer_overlay = HandPointerOverlay(
+        self.root_widget
+        )
+        self.pointer_overlay.raise_()
+
+        # HAND TRACKING
+        self.hand_detector = None
+        self.camera = None
+        self.hand_timer = QTimer(self)
+
+        self.hand_timer.timeout.connect(
+            self.update_hand_pointer
+        )
+
+        self.start_hand_tracking()
 
     # SIDEBAR
     def _build_sidebar(self):
@@ -651,8 +747,10 @@ class MainWindow(QMainWindow):
         workspace = QWidget()
 
         v = QVBoxLayout(workspace)
+        self.workspace_layout = v
         v.setContentsMargins(26, 22, 26, 22)
         v.setSpacing(14)
+        
 
         # =================================================
         # SHARED TOOLBAR
@@ -926,8 +1024,6 @@ class MainWindow(QMainWindow):
         else:
             self.image_submenu.show()
 
-
-
     # VISION LAB MENU
     def toggle_vision(self):
 
@@ -938,7 +1034,6 @@ class MainWindow(QMainWindow):
         self.vision_submenu.setVisible(
             self.vision_open
         )
-
 
     def show_image_context_menu(self, global_position):
 
@@ -1106,6 +1201,7 @@ class MainWindow(QMainWindow):
 
     def vision_filtering(self):
         self.select_vision_tool("Filtering & Edge Detection")
+    
     def select_vision_tool(self, tool):
 
         self.segmentation_panel.hide()
@@ -1121,10 +1217,17 @@ class MainWindow(QMainWindow):
 
         self.status_value.setText(f"● {tool} selected")
 
-        
+    def resizeEvent(self, event):
 
-    
-    # Fonctionalite :
+     super().resizeEvent(event)
+     if hasattr(self, "pointer_overlay"):
+
+        self.pointer_overlay.setGeometry(
+            self.root_widget.rect()
+        )
+        self.pointer_overlay.raise_()
+           
+# Fonctionalite :
     #fonctionali 1
     def apply_color_conversion(self, conversion, image_index):
 
@@ -2328,6 +2431,200 @@ class MainWindow(QMainWindow):
             self.active_tool_target == "whiteboard"
         )
 
+    # PDF FULLSCREEN
+
+    def toggle_pdf_fullscreen(self):
+
+        if not self._pdf_fullscreen:
+
+            # Save the current window state
+            self._fullscreen_was_maximized = self.isMaximized()
+
+            self._fullscreen_sidebar_visible = (
+                self.sidebar.isVisible()
+            )
+
+            self._fullscreen_toolbar_visible = (
+                self.shared_toolbar.isVisible()
+            )
+
+            self._fullscreen_margins = (
+                self.workspace_layout.contentsMargins()
+            )
+
+            # Hide application navigation and toolbar
+            self.sidebar.hide()
+            self.shared_toolbar.hide()
+
+            # Remove workspace margins
+            self.workspace_layout.setContentsMargins(
+                0, 0, 0, 0
+            )
+
+            # Activate fullscreen
+            self._pdf_fullscreen = True
+
+            self.pdf_viewer.set_fullscreen_mode(True)
+
+            self.showFullScreen()
+
+        else:
+
+            # Exit fullscreen
+            self._pdf_fullscreen = False
+
+            self.showNormal()
+
+            # Restore previous window state
+            if self._fullscreen_was_maximized:
+                self.showMaximized()
+
+            # Restore interface
+            self.sidebar.setVisible(
+                self._fullscreen_sidebar_visible
+            )
+
+            self.shared_toolbar.setVisible(
+                self._fullscreen_toolbar_visible
+            )
+
+            self.workspace_layout.setContentsMargins(
+                self._fullscreen_margins
+            )
+
+            self.pdf_viewer.set_fullscreen_mode(False)
+
+    # INIT CAMERA AND CHARGER LA CALIBRATION
+    def start_hand_tracking(self):
+
+        try:
+            # Read project configuration
+            config = read_config()
+
+            # Load saved homography
+            project_dir = Path(__file__).resolve().parent
+
+            calibration_path = (
+                project_dir / config["calibration_file"]
+            )
+
+            self.calibration = load_calibration(
+                calibration_path
+            )
+
+            # Open camera
+            self.camera = cv2.VideoCapture(
+                config["camera_index"]
+            )
+
+            self.camera.set(
+                cv2.CAP_PROP_FRAME_WIDTH,
+                config["camera_width"]
+            )
+
+            self.camera.set(
+                cv2.CAP_PROP_FRAME_HEIGHT,
+                config["camera_height"]
+            )
+
+            if not self.camera.isOpened():
+                raise RuntimeError(
+                    "Unable to open the camera."
+                )
+
+            # Initialize MediaPipe
+            self.hand_detector = HandDetector(
+                alpha=0.5,
+                min_detection_confidence=0.6,
+                min_tracking_confidence=0.5,
+                require_pointing=False
+            )
+
+            print("Calibration canvas:",
+                  self.calibration["canvas_width"],
+                  "x",
+                  self.calibration["canvas_height"])
+
+            print("Actual BoardCanvas:",
+                  self.canvas.width(),
+                  "x",
+                  self.canvas.height())
+            
+            # Start processing frames
+            self.hand_timer.start(30)
+
+            self.status_value.setText(
+                "● Hand tracking active"
+            )
+
+        except Exception as error:
+
+            if self.camera is not None:
+                self.camera.release()
+                self.camera = None
+
+            QMessageBox.critical(
+                self,
+                "Hand Tracking Error",
+                str(error)
+            )
+
+    # détecter l'index et transformer ses coordonnées
+    def update_hand_pointer(self):
+
+        if self.camera is None or self.hand_detector is None:
+         return
+
+        success, frame = self.camera.read()
+
+        if not success:
+         self.pointer_overlay.set_pointer_position(None)
+         return
+
+        # 1. Detect index fingertip
+        camera_position = self.hand_detector.detect(frame)
+
+        if camera_position is None:
+         self.pointer_overlay.set_pointer_position(None)
+         return
+
+        x_camera, y_camera = camera_position
+
+        # 2. Apply homography
+        canvas_position = camera_to_canvas( x_camera, y_camera, self.calibration)
+
+        if canvas_position is None:
+          self.pointer_overlay.set_pointer_position(None)
+          return
+
+        x_calibrated, y_calibrated = canvas_position
+
+        # 3. Map calibrated coordinates to the full application surface
+        calibrated_width = self.calibration["canvas_width"]
+        calibrated_height = self.calibration["canvas_height"]
+
+        surface_width = self.root_widget.width()
+        surface_height = self.root_widget.height()
+
+        x_surface = ( x_calibrated * surface_width / calibrated_width)
+        y_surface = (y_calibrated * surface_height / calibrated_height)
+
+        # 4. Display global pointer
+        self.pointer_overlay.set_pointer_position((x_surface, y_surface)) 
+    
+    # libérer les ressources lorsque l'application se ferme
+    def closeEvent(self, event):
+
+        self.hand_timer.stop()
+
+        if self.camera is not None:
+            self.camera.release()
+
+        if self.hand_detector is not None:
+            self.hand_detector.close()
+
+        event.accept()     
+    
     # PDF ACTIONS
     def open_pdf_dialog(self):
 
@@ -2366,12 +2663,19 @@ class MainWindow(QMainWindow):
 if __name__ == "__main__":
     app = QApplication(sys.argv)
     apply_theme(app)
-    """"
-    window = MainWindow()
-    window.show()
-    """
+
     window = MainWindow()
     window.showMaximized()
+
+
+    def print_surface_dimensions():
+
+     print("\n--- INTERACTIVE SURFACE ---")
+     print("Root widget:",window.root_widget.width(),"x",window.root_widget.height())
+     print("BoardCanvas:",window.canvas.width(), "x",window.canvas.height())
+
+
+    QTimer.singleShot(1000, print_surface_dimensions)
 
     # Laisser Qt calculer les dimensions réelles des widgets
     app.processEvents()

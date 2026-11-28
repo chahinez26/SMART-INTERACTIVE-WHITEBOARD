@@ -37,6 +37,9 @@ class BoardCanvas(QWidget):
         self._last_position = None
 
         self.setCursor(Qt.CursorShape.CrossCursor)
+        
+
+    
 
     def get_image_at(self, position):
 
@@ -277,6 +280,8 @@ class BoardCanvas(QWidget):
             else:
                 for first, second in zip(points, points[1:]):
                     painter.drawLine(first, second)
+
+        
 
     def delete_selected_image(self):
 

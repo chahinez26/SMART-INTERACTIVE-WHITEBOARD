@@ -2,10 +2,19 @@ import sys
 import pymupdf
 import cv2
 from pathlib import Path
-from PyQt6.QtCore import Qt, QPointF, QTimer, QPoint
+from PyQt6.QtCore import Qt, QPointF, QTimer, QPoint, pyqtSignal
 from PyQt6.QtGui import ( QPainter, QPen, QColor ,QImage )
-from PyQt6.QtWidgets import ( QWidget, QLabel,  QVBoxLayout, QFileDialog, QMessageBox, QScrollArea )
 from Design import * 
+from PyQt6.QtWidgets import (
+    QWidget,
+    QLabel,
+    QVBoxLayout,
+    QHBoxLayout,
+    QPushButton,
+    QFileDialog,
+    QMessageBox,
+    QScrollArea
+)
 
 class PdfPageWidget(QWidget):
 
@@ -234,6 +243,7 @@ class PdfPageWidget(QWidget):
 
 class PdfViewer(QWidget):
 
+    fullscreen_requested = pyqtSignal()
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -279,12 +289,56 @@ class PdfViewer(QWidget):
         self.page_label = QLabel("Page 0 / 0")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        # Layout principal
+                # Layout principal
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        # PDF controls
+        header = QHBoxLayout()
+        header.setContentsMargins(10, 5, 10, 5)
+
+        header.addStretch()
+
+        self.fullscreen_button = QPushButton("Plein écran")
+        self.fullscreen_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+
+        self.fullscreen_button.setStyleSheet("""
+            QPushButton {
+                background-color: #6366F1;
+                color: white;
+                border: none;
+                border-radius: 7px;
+                padding: 9px 16px;
+                font-weight: 600;
+            }
+
+            QPushButton:hover {
+                background-color: #4F46E5;
+            }
+        """)
+
+        self.fullscreen_button.clicked.connect(
+            self.fullscreen_requested.emit
+        )
+
+        header.addWidget(self.fullscreen_button)
+
+        layout.addLayout(header)
         layout.addWidget(self.scroll_area)
+
+    def set_fullscreen_mode(self, enabled):
+
+        if enabled:
+            self.fullscreen_button.setText(
+                "Quitter le plein écran"
+            )
+        else:
+            self.fullscreen_button.setText(
+                "Plein écran"
+            )
 
     def open_pdf(self, path):
 
