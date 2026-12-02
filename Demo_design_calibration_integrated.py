@@ -1,9 +1,9 @@
 import sys
-import cv2
+import cv2 
 import subprocess
 from pathlib import Path
-from PyQt6.QtCore import Qt, QEvent, QTimer
-from PyQt6.QtGui import ( QPainter, QPen, QColor, QPixmap, QImage , QPainterPath,QFont )
+from PyQt6.QtCore import Qt, QEvent, QTimer , QPoint
+from PyQt6.QtGui import ( QPainter, QPen, QColor, QPixmap, QImage , QPainterPath,QFont, QCursor )
 from PyQt6.QtWidgets import ( QApplication, QMainWindow, QWidget, QFrame, QLabel, QHBoxLayout, QVBoxLayout, QStackedWidget, QPushButton, QFileDialog, QMessageBox, QButtonGroup, QMenu, QDockWidget, QSlider,QGroupBox ,QSpinBox, QLineEdit, QFormLayout )
 from Design import *
 import numpy as np
@@ -15,6 +15,8 @@ from pdf_page import PdfViewer
 from Canvas import *
 from Calibration.Config_mage import read_config, update_config
 from Detection.detection_hand import HandDetector
+from remote_controller import RemoteController
+
 
 from Calibration.calibration import (
     load_calibration,
@@ -407,6 +409,9 @@ class MainWindow(QMainWindow):
 
         self.start_hand_tracking()
 
+        self.remote_controller = RemoteController()
+        self.remote_controller.start()
+
     # CALIBRATION WORKFLOW
 
     def eventFilter(self, watched, event):
@@ -745,6 +750,7 @@ class MainWindow(QMainWindow):
         ]:
 
             button = QPushButton(label)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setCheckable(True)
             button.setFixedSize(65, 34)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -812,6 +818,7 @@ class MainWindow(QMainWindow):
             name = color_names[index]
 
             color_button = QPushButton(name)
+            color_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             color_button.setCheckable(True)
             color_button.setFixedSize(65, 34)
 
@@ -876,7 +883,7 @@ class MainWindow(QMainWindow):
         ]
 
         for button in action_buttons:
-
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             button.setFixedHeight(36)
             button.setCursor(
                 Qt.CursorShape.PointingHandCursor
@@ -2664,7 +2671,6 @@ class MainWindow(QMainWindow):
         )
 
     # PDF FULLSCREEN
-
     def toggle_pdf_fullscreen(self):
 
         if not self._pdf_fullscreen:
@@ -2843,10 +2849,17 @@ class MainWindow(QMainWindow):
 
         # 4. Display global pointer
         self.pointer_overlay.set_pointer_position((x_surface, y_surface)) 
+
+        # Mia a joure le vrai curseur Crée un point avec la position de ton doigt. Elle est calculée par la calibration ensuite convertit cette position en coordonnées de l'écran entier.
+        global_pos = self.root_widget.mapToGlobal(
+            QPoint(int(x_surface), int(y_surface))
+        )
+        #Place le vrai curseur de la souris à cette position.
+        QCursor.setPos(global_pos)
     
     # libérer les ressources lorsque l'application se ferme
     def closeEvent(self, event):
-
+        self.remote_controller.stop()
         self.hand_timer.stop()
         if hasattr(self, "calibration_process_timer"):
             self.calibration_process_timer.stop()
