@@ -32,11 +32,17 @@ class PdfPageWidget(QWidget):
         self.color = "#000000"
         self.pen_width = 4
         self.eraser = False
+        self.erasing_active = False
 
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.CrossCursor)
 
         self.setMinimumSize(100, 100)
+
+    def cancel_interaction(self):
+        self.current_stroke = None
+        self.erasing_active = False
+        self.update()
 
     def set_page_image(self, image):
 
@@ -50,19 +56,20 @@ class PdfPageWidget(QWidget):
         self.update()
 
     def set_pen_color(self, color):
-
+        self.cancel_interaction()  
         self.color = color
         self.eraser = False
 
         self.setCursor(Qt.CursorShape.CrossCursor)
 
     def set_pen_width(self, width):
-
+        self.cancel_interaction()  
         self.pen_width = width
         self.eraser = False
+        self.setCursor(Qt.CursorShape.CrossCursor)
 
     def set_eraser(self):
-
+        self.cancel_interaction()  
         self.eraser = True
 
         self.setCursor(
@@ -70,7 +77,7 @@ class PdfPageWidget(QWidget):
         )
 
     def set_pen(self):
-
+        self.cancel_interaction()  
         self.eraser = False
 
         self.setCursor(
@@ -124,7 +131,91 @@ class PdfPageWidget(QWidget):
             position.x() / max(1, self.width()),
             position.y() / max(1, self.height())
         )
+    """
+    def mousePressEvent(self, event):
 
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        if self.page_image is None:
+            return
+
+        point = self.get_normalized_position(event.position())
+
+        # -----------------------------------------
+        # MODE GOMME
+        # -----------------------------------------
+
+        if self.eraser:
+
+            self.erasing_active = True
+            self.erase_at(point)
+
+            print("PDF ERASING STARTED")
+            return
+
+        # -----------------------------------------
+        # MODE DESSIN
+        # -----------------------------------------
+
+        self.current_stroke = {
+            "color": self.color,
+            "width": self.pen_width,
+            "points": [point]
+        }
+
+        self.strokes.append(self.current_stroke)
+
+        print("PDF DRAWING STARTED")
+
+        self.update()
+
+    def mouseMoveEvent(self, event):
+
+        point = self.get_normalized_position(event.position())
+
+        # -----------------------------------------
+        # MODE GOMME
+        # -----------------------------------------
+
+        if self.eraser:
+
+            if self.erasing_active:
+                self.erase_at(point)
+
+            return
+
+        # -----------------------------------------
+        # MODE DESSIN
+        # -----------------------------------------
+
+        if self.current_stroke is None:
+            return
+
+        self.current_stroke["points"].append(point)
+
+        self.update()
+
+    def mouseReleaseEvent(self, event):
+
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+
+        if self.current_stroke is not None:
+
+            self.current_stroke = None
+
+            print("PDF DRAWING FINISHED")
+
+        if self.erasing_active:
+
+            self.erasing_active = False
+
+            print("PDF ERASING FINISHED")
+
+        self.update()
+    
+    """
     def mousePressEvent(self, event):
 
         if event.button() != Qt.MouseButton.LeftButton:
@@ -139,18 +230,40 @@ class PdfPageWidget(QWidget):
 
         if self.eraser:
 
-            self.erase_at(point)
+            if not self.erasing_active:
+
+                self.erasing_active = True
+                self.erase_at(point)
+
+                print("PDF ERASING STARTED")
+
+            else:
+
+                self.erasing_active = False
+
+                print("PDF ERASING FINISHED")
+
             return
 
-        self.current_stroke = {
-            "color": self.color,
-            "width": self.pen_width,
-            "points": [point]
-        }
+        # MODE DESSIN
+        if self.current_stroke is None:
 
-        self.strokes.append(
-            self.current_stroke
-        )
+            self.current_stroke = {
+                "color": self.color,
+                "width": self.pen_width,
+                "points": [point]
+            }
+
+            self.strokes.append(
+                self.current_stroke
+            )
+
+            print("PDF DRAWING STARTED")
+
+        else:
+            self.current_stroke["points"].append(point)
+            self.current_stroke = None
+            print("PDF DRAWING FINISHED")
 
         self.update()
 
@@ -160,13 +273,13 @@ class PdfPageWidget(QWidget):
             event.position()
         )
 
+        # MODE GOMME
         if self.eraser:
-
-            if event.buttons() & Qt.MouseButton.LeftButton:
+            if self.erasing_active:
                 self.erase_at(point)
-
             return
 
+        # MODE DESSIN
         if self.current_stroke is None:
             return
 
@@ -177,8 +290,7 @@ class PdfPageWidget(QWidget):
         self.update()
 
     def mouseReleaseEvent(self, event):
-
-        self.current_stroke = None
+        pass
 
     def paintEvent(self, event):
 
@@ -286,8 +398,12 @@ class PdfViewer(QWidget):
         )
 
         self.scroll_area.setWidget(self.pages_container)
+        self.scroll_area.setFocusPolicy(
+                Qt.FocusPolicy.NoFocus
+            )
         self.page_label = QLabel("Page 0 / 0")
         self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
 
                 # Layout principal
         layout = QVBoxLayout(self)
@@ -297,15 +413,10 @@ class PdfViewer(QWidget):
         # PDF controls
         header = QHBoxLayout()
         header.setContentsMargins(10, 5, 10, 5)
+        header.setSpacing(10)
 
-        header.addStretch()
 
-        self.fullscreen_button = QPushButton("Plein écran")
-        self.fullscreen_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-
-        self.fullscreen_button.setStyleSheet("""
+        button_style= """
             QPushButton {
                 background-color: #6366F1;
                 color: white;
@@ -318,16 +429,102 @@ class PdfViewer(QWidget):
             QPushButton:hover {
                 background-color: #4F46E5;
             }
-        """)
+        """
+        # Previous Page
+        self.previous_button = QPushButton("◀")
+        self.previous_button.clicked.connect(self.previous_page)
+        self.previous_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.previous_button.setStyleSheet(button_style)
+
+        # Page number
+        self.page_label = QLabel("Page 0 / 0")
+        self.page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        # Next Page
+        self.next_button = QPushButton("▶")
+        self.next_button.clicked.connect(self.next_page)
+        self.next_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.next_button.setStyleSheet(button_style)
+
+        # Fullscreen
+        self.fullscreen_button = QPushButton("Plein écran")
+        self.fullscreen_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+
+
+        self.fullscreen_button.setStyleSheet(button_style)
 
         self.fullscreen_button.clicked.connect(
             self.fullscreen_requested.emit
         )
 
+        self.fullscreen_button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+
+        header.addWidget(self.previous_button)
+        header.addWidget(self.page_label)
+        header.addWidget(self.next_button)
+
+        header.addStretch()
+
         header.addWidget(self.fullscreen_button)
 
         layout.addLayout(header)
         layout.addWidget(self.scroll_area)
+
+
+    def next_page(self):
+
+        if not self.page_widgets:
+            return
+
+        current_widget = self.get_current_page_widget()
+
+        if current_widget is None:
+            return
+
+        next_number = current_widget.page_number + 1
+
+        if next_number >= self.page_count:
+            return
+
+        self.go_to_page(next_number)
+
+
+    def previous_page(self):
+
+        if not self.page_widgets:
+            return
+
+        current_widget = self.get_current_page_widget()
+
+        if current_widget is None:
+            return
+
+        previous_number = current_widget.page_number - 1
+
+        if previous_number < 0:
+            return
+
+        self.go_to_page(previous_number)
+
+    def go_to_page(self, page_number):
+
+        if page_number < 0 or page_number >= len(self.page_widgets):
+            return
+
+        widget = self.page_widgets[page_number]
+
+        position = widget.mapTo(
+            self.pages_container,
+            QPoint(0, 0)
+        )
+
+        self.scroll_area.verticalScrollBar().setValue(
+            position.y()
+        )
+
+        self.update_current_page()
 
     def set_fullscreen_mode(self, enabled):
 
@@ -398,7 +595,6 @@ class PdfViewer(QWidget):
         for widget in self.page_widgets:
             self.page_strokes[widget.page_number] = widget.strokes.copy()
 
-        self.clear_pages()
         self.clear_pages()
 
         viewport_width = max(
@@ -669,4 +865,3 @@ class PdfViewer(QWidget):
                 "Save Error",
                 f"Unable to save the PDF:\n{error}"
             )
-

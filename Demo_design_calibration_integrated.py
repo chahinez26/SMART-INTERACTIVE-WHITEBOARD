@@ -16,6 +16,7 @@ from Canvas import *
 from Calibration.Config_mage import read_config, update_config
 from Detection.detection_hand import HandDetector
 from remote_controller import RemoteController
+from pynput.mouse import Controller, Button
 
 
 from Calibration.calibration import (
@@ -407,10 +408,113 @@ class MainWindow(QMainWindow):
             self.update_hand_pointer
         )
 
-        self.start_hand_tracking()
+        QTimer.singleShot(2000, self.start_hand_tracking)
 
-        self.remote_controller = RemoteController()
+
+        self.go("vision")
+        # REMOTE CONTROLLER
+         # Gestion du déplacement logiciel des panneaux flottants
+        self.panel_drag_active = False
+        self.panel_drag_target = None
+        self.panel_drag_offset = None
+
+        self.panel_drag_timer = QTimer(self)
+        self.panel_drag_timer.timeout.connect(self.move_floating_panel)
+
+        self.go("vision")
+
+        self.mouse_controller = Controller()
+        self.remote_controller = RemoteController(self)
+        self.remote_controller.next_pressed.connect(self.handle_next_pressed)
+        self.remote_controller.next_released.connect(self.handle_next_released)
+        self.remote_controller.previous_requested.connect(self.handle_previous)
         self.remote_controller.start()
+
+
+
+    def start_panel_drag(self, dock, global_pos):
+
+        self.panel_drag_active = True
+        self.panel_drag_target = dock
+
+        # Distance entre le pointeur et le coin supérieur gauche du panneau
+        self.panel_drag_offset = global_pos - dock.frameGeometry().topLeft()
+
+        self.panel_drag_timer.start(16)
+
+        print("[PANEL] DRAG STARTED")
+
+
+    def move_floating_panel(self):
+
+        if not self.panel_drag_active:
+            return
+
+        if self.panel_drag_target is None:
+            return
+
+        global_pos = QCursor.pos()
+
+        new_position = global_pos - self.panel_drag_offset
+
+        self.panel_drag_target.move(new_position)
+
+
+    def stop_panel_drag(self):
+
+        self.panel_drag_timer.stop()
+
+        self.panel_drag_active = False
+        self.panel_drag_target = None
+        self.panel_drag_offset = None
+
+        print("[PANEL] DRAG STOPPED")
+
+    def handle_next_pressed(self):
+
+        # Si un déplacement est déjà actif, le deuxième NEXT l'arrête
+        if self.panel_drag_active:
+            self.stop_panel_drag()
+            return
+
+        # Vérifier si le pointeur se trouve sur un panneau flottant
+        global_pos = QCursor.pos()
+        widget = QApplication.widgetAt(global_pos)
+
+        dock = None
+        current = widget
+
+        while current is not None:
+
+            if isinstance(current, QDockWidget):
+                dock = current
+                break
+
+            current = current.parentWidget()
+
+        # Si le pointeur est sur la barre de titre du panneau
+        if dock is not None:
+
+            local_pos = dock.mapFromGlobal(global_pos)
+
+            # Zone de titre : les 35 premiers pixels
+            # On exclut la zone du bouton X à droite
+            if 0 <= local_pos.y() <= 35 and local_pos.x() < dock.width() - 45:
+
+                self.start_panel_drag(dock, global_pos)
+                return
+
+        # Sinon, effectuer un clic gauche normal
+        print("[MAIN] NEXT CLICK")
+        self.mouse_controller.click(Button.left)
+
+    def handle_next_released(self):
+        pass
+
+
+    def handle_previous(self):
+        self.mouse_controller.click(Button.right)
+        print("[MAIN] RIGHT CLICK")
 
     # CALIBRATION WORKFLOW
 
@@ -533,6 +637,240 @@ class MainWindow(QMainWindow):
 
         # Reload the newly saved homography and restart hand tracking.
         self.start_hand_tracking()
+
+    # hand
+    def start_hand_tracking(self):
+
+        try:
+            # Read project configuration
+            config = read_config()
+
+            # Load saved homography
+            project_dir = Path(__file__).resolve().parent
+
+            calibration_path = (
+                project_dir / config["calibration_file"]
+            )
+
+            self.calibration = load_calibration(
+                calibration_path
+            )
+
+            # Open camera
+        
+            self.camera = cv2.VideoCapture(
+                config["camera_index"],
+                cv2.CAP_DSHOW
+            )
+            """   
+            self.camera.set(
+                cv2.CAP_PROP_FRAME_WIDTH,
+                config["camera_width"]
+            )
+
+            self.camera.set(
+                cv2.CAP_PROP_FRAME_HEIGHT,
+                config["camera_height"]
+            )
+            """
+            if not self.camera.isOpened():
+                raise RuntimeError(
+                    "Unable to open the camera."
+                )
+
+            # ==========================================
+            # WAIT FOR A VALID CAMO FRAME
+            # ==========================================
+
+            import time
+
+            valid_frame = False
+
+            print("[CAMERA] Waiting for Camo stream initialization...")
+
+            # Laisser Camo initialiser son flux vidéo
+            time.sleep(3)
+
+            print("[CAMERA] Checking video frames...")
+
+            for attempt in range(30):
+
+                success, frame = self.camera.read()
+
+                if success and frame is not None:
+
+                    mean_value = frame.mean()
+                    max_value = frame.max()
+
+                    print(
+                        f"[CAMERA] Attempt {attempt + 1} | "
+                        f"Mean={mean_value:.2f} | Max={max_value}"
+                    )
+
+                    if mean_value > 1:
+
+                        valid_frame = True
+
+                        print("[CAMERA] Valid frame received!")
+                        break
+
+                time.sleep(0.1)
+
+            if not valid_frame:
+
+                raise RuntimeError(
+                    "Camo camera opened, but no valid video frame was received."
+                )
+
+            # Initialize MediaPipe
+            self.hand_detector = HandDetector(
+                alpha=0.5,
+                min_detection_confidence=0.6,
+                min_tracking_confidence=0.5,
+                require_pointing=False
+            )
+
+            print("Calibration canvas:",
+                  self.calibration["canvas_width"],
+                  "x",
+                  self.calibration["canvas_height"])
+
+            print("Actual BoardCanvas:",
+                  self.canvas.width(),
+                  "x",
+                  self.canvas.height())
+            
+            # Start processing frames
+            self.hand_timer.start(30)
+
+            self.status_value.setText(
+                "● Hand tracking active"
+            )
+
+        except Exception as error:
+
+            if self.camera is not None:
+                self.camera.release()
+                self.camera = None
+
+            QMessageBox.critical(
+                self,
+                "Hand Tracking Error",
+                str(error)
+            )
+
+        # détecter l'index et transformer ses coordonnées
+ 
+    def update_hand_pointer(self):
+
+        if self.camera is None or self.hand_detector is None:
+            return
+
+        success, frame = self.camera.read()
+
+        if not success or frame is None:
+            print("[CAMERA ERROR] Unable to read frame")
+            self.pointer_overlay.set_pointer_position(None)
+            return
+        if success and frame is not None:
+            print(
+                f"[APP CAMERA] Mean={frame.mean():.2f} | "
+                f"Max={frame.max()} | Shape={frame.shape}"
+            )
+        else:
+            print("[APP CAMERA] Frame unavailable")
+        # ==========================================
+        # 1. CAMERA DIAGNOSTIC
+        # ==========================================
+
+        frame_mean = frame.mean()
+        frame_max = frame.max()
+
+        print(
+            f"[CAMERA] Mean={frame_mean:.2f} | "
+            f"Max={frame_max}"
+        )
+
+        # Save one frame for visual inspection
+        if not hasattr(self, "_debug_frame_saved"):
+
+            project_dir = Path(__file__).resolve().parent
+            debug_path = project_dir / "debug_frame_app.png"
+
+            cv2.imwrite(str(debug_path), frame)
+
+            print("[DEBUG] Frame saved:", debug_path)
+
+            self._debug_frame_saved = True
+
+        # ==========================================
+        # 2. HAND DETECTION
+        # ==========================================
+
+        camera_position = self.hand_detector.detect(frame)
+
+        print(
+            f"[DETECTION] "
+            f"State={self.hand_detector.state} | "
+            f"Found={self.hand_detector.found} | "
+            f"Position={camera_position}"
+        )
+
+        if camera_position is None:
+
+            self.pointer_overlay.set_pointer_position(None)
+            return
+
+        # ==========================================
+        # 3. HOMOGRAPHY
+        # ==========================================
+
+        x_camera, y_camera = camera_position
+
+        canvas_position = camera_to_canvas(
+            x_camera,
+            y_camera,
+            self.calibration
+        )
+
+        if canvas_position is None:
+
+            self.pointer_overlay.set_pointer_position(None)
+            return
+
+        x_calibrated, y_calibrated = canvas_position
+
+        # ==========================================
+        # 4. MAP TO APPLICATION SURFACE
+        # ==========================================
+
+        calibrated_width = self.calibration["canvas_width"]
+        calibrated_height = self.calibration["canvas_height"]
+
+        surface_width = self.root_widget.width()
+        surface_height = self.root_widget.height()
+
+        x_surface = (
+            x_calibrated * surface_width / calibrated_width
+        )
+
+        y_surface = (
+            y_calibrated * surface_height / calibrated_height
+        )
+
+        # ==========================================
+        # 5. DISPLAY POINTER
+        # ==========================================
+
+        self.pointer_overlay.set_pointer_position(
+            (x_surface, y_surface)
+        )
+        global_pos = self.root_widget.mapToGlobal(
+        QPoint(int(x_surface), int(y_surface))
+        )
+
+        QCursor.setPos(global_pos)
+    
 
     # SIDEBAR
     def _build_sidebar(self):
@@ -1994,7 +2332,8 @@ class MainWindow(QMainWindow):
         )
 
         panel = QWidget()
-        panel.setMinimumSize(380, 560)
+        panel.setMinimumSize(300, 0)
+        panel.setMaximumWidth(350)
 
         panel.setStyleSheet("""
             QWidget {
@@ -2074,7 +2413,10 @@ class MainWindow(QMainWindow):
         dock.setWidget(panel)
 
         dock.setFloating(True)
-        dock.resize(370, 300)
+        dock.resize(330, 220)
+
+        panel.adjustSize()
+        dock.adjustSize()
 
         return dock
 
@@ -2390,6 +2732,16 @@ class MainWindow(QMainWindow):
         title.setObjectName("PageTitle")
         cl.addWidget(title)
 
+        # TOW COLS
+        columns_layout = QHBoxLayout()
+        columns_layout.setSpacing(35)
+
+        left_column = QVBoxLayout()
+        right_column = QVBoxLayout()
+
+        left_column.setSpacing(15)
+        right_column.setSpacing(15)
+
         # INPUT STYLE
         input_style = """
             QLineEdit {
@@ -2413,7 +2765,7 @@ class MainWindow(QMainWindow):
         def add_parameter(name, widget):
 
             row = QHBoxLayout()
-            row.setSpacing(20)
+            row.setSpacing(12)
 
             label = QLabel(name)
             label.setStyleSheet("""
@@ -2421,31 +2773,43 @@ class MainWindow(QMainWindow):
                 font-size: 14px;
                 font-weight: 600;
             """)
-            label.setFixedWidth(190)
+            label.setFixedWidth(125)
 
             widget.setStyleSheet(input_style)
+            widget.setMaximumWidth(180)
 
             row.addWidget(label)
             row.addWidget(widget, 1)
 
             cl.addLayout(row)
 
+
+        general_title = QLabel("General Settings")
+        general_title.setStyleSheet("""
+            color: #0F172A;
+            font-size: 16px;
+            font-weight: 700;
+        """)
+
+        left_column.addWidget(general_title)
+
         # CAMERA PARAMETERS
         self.camera_index_input = QLineEdit()
         self.camera_width_input = QLineEdit()
         self.camera_height_input = QLineEdit()
 
-        add_parameter("Camera Index", self.camera_index_input)
-        add_parameter("Camera Width", self.camera_width_input)
-        add_parameter("Camera Height", self.camera_height_input)
+        add_parameter(left_column, "Camera Index", self.camera_index_input)
+        add_parameter(left_column, "Camera Width", self.camera_width_input)
+        add_parameter(left_column, "Camera Height", self.camera_height_input)
+
 
         # WHITEBOARD PARAMETERS
         self.canvas_width_input = QLineEdit()
         self.canvas_height_input = QLineEdit()
 
-        add_parameter("Canvas Width", self.canvas_width_input)
-        add_parameter("Canvas Height", self.canvas_height_input)
-
+        add_parameter(left_column, "Canvas Width", self.canvas_width_input)
+        add_parameter(left_column, "Canvas Height", self.canvas_height_input)
+        
         # OTHER PARAMETERS
         self.calibration_file_input = QLineEdit()
         self.window_name_input = QLineEdit()
@@ -2453,103 +2817,138 @@ class MainWindow(QMainWindow):
         add_parameter("Calibration File", self.calibration_file_input)
         add_parameter("Window Name", self.window_name_input)
 
-        # CAMERA CALIBRATION ACTIONS
-        calibration_title = QLabel("Camera calibration")
-        calibration_title.setStyleSheet(
-            "color:#0F172A;font-size:15px;font-weight:700;"
-        )
-        cl.addWidget(calibration_title)
+        left_column.addStretch()
 
-        calibration_description = QLabel(
-            "Calibrate the camera mapping, then verify it using nine reference points."
-        )
-        calibration_description.setWordWrap(True)
-        calibration_description.setStyleSheet("color:#64748B;font-size:12px;")
-        cl.addWidget(calibration_description)
+        remote_title = QLabel("Remote Control")
+        remote_title.setStyleSheet("""
+            color: #0F172A;
+            font-size: 16px;
+            font-weight: 700;
+        """)
 
-        calibration_actions = QHBoxLayout()
-        calibration_actions.setSpacing(12)
+        right_column.addWidget(remote_title)
+
+        remote_description = QLabel(
+            "Configure the buttons of your remote control."
+        )
+
+        remote_description.setWordWrap(True)
+        remote_description.setStyleSheet("""
+            color: #64748B;
+            font-size: 12px;
+        """)
+
+        right_column.addWidget(remote_description)
+
+
+        # NEXT CODE
+        self.remote_next_input = QLineEdit()
+        self.remote_next_input.setPlaceholderText("Example: 34")
+
+        add_parameter(
+            right_column,
+            "NEXT Code",
+            self.remote_next_input
+        )
+
+        # PREVIOUS CODE
+        self.remote_previous_input = QLineEdit()
+        self.remote_previous_input.setPlaceholderText("Example: 33")
+
+        add_parameter(
+            right_column,
+            "PREVIOUS Code",
+            self.remote_previous_input
+        )
+
+        right_column.addStretch()
+
+        columns_layout.addLayout(left_column, 1)
+        columns_layout.addLayout(right_column, 1)
+
+        cl.addLayout(columns_layout)
+
+
+        # ACTION BUTTONS
+        actions_layout = QHBoxLayout()
+        actions_layout.setSpacing(12)
 
         self.start_calibration_button = QPushButton("Start Calibration")
         self.accuracy_test_button = QPushButton("Accuracy Test")
+        self.reload_config_button = QPushButton("Reload")
+        self.save_config_button = QPushButton("Update")
 
-        for button in (self.start_calibration_button, self.accuracy_test_button):
+        # Dimensions
+        for button in (
+            self.start_calibration_button,
+            self.accuracy_test_button,
+            self.reload_config_button,
+            self.save_config_button
+        ):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setFixedSize(190, 40)
-            button.setStyleSheet("""
-                QPushButton { background:#6366F1; color:white; border:0;
-                              border-radius:8px; font-size:13px; font-weight:600; }
-                QPushButton:hover { background:#4F46E5; }
-                QPushButton:disabled { background:#94A3B8; }
-            """)
+            button.setFixedHeight(40)
+
+        self.start_calibration_button.setFixedWidth(190)
+        self.accuracy_test_button.setFixedWidth(190)
+        self.reload_config_button.setFixedWidth(115)
+        self.save_config_button.setFixedWidth(125)
+
+        # Styles calibration
+        self.start_calibration_button.setStyleSheet("""
+            QPushButton {
+                background:#6366F1; color:white; border:0;
+                border-radius:8px; font-size:13px; font-weight:600;
+            }
+            QPushButton:hover { background:#4F46E5; }
+            QPushButton:disabled { background:#94A3B8; }
+        """)
 
         self.accuracy_test_button.setStyleSheet("""
-            QPushButton { background:#0F766E; color:white; border:0;
-                          border-radius:8px; font-size:13px; font-weight:600; }
+            QPushButton {
+                background:#0F766E; color:white; border:0;
+                border-radius:8px; font-size:13px; font-weight:600;
+            }
             QPushButton:hover { background:#115E59; }
             QPushButton:disabled { background:#94A3B8; }
         """)
 
-        self.start_calibration_button.clicked.connect(self.start_four_point_calibration)
-        self.accuracy_test_button.clicked.connect(self.start_accuracy_test)
-
-        calibration_actions.addWidget(self.start_calibration_button)
-        calibration_actions.addWidget(self.accuracy_test_button)
-        calibration_actions.addStretch()
-        cl.addLayout(calibration_actions)
-
-        # BUTTONS
-        buttons_layout = QHBoxLayout()
-        buttons_layout.setSpacing(12)
-
-        self.reload_config_button = QPushButton("Reload")
-        self.save_config_button = QPushButton("Update")
-
-        self.reload_config_button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.save_config_button.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        self.reload_config_button.setFixedSize(115, 40)
-        self.save_config_button.setFixedSize(125, 40)
-
+        # Styles Reload
         self.reload_config_button.setStyleSheet("""
             QPushButton {
-                background-color: #F1F5F9;
-                color: #334155;
-                border: 1px solid #CBD5E1;
-                border-radius: 8px;
-                font-size: 13px;
-                font-weight: 600;
+                background-color:#F1F5F9; color:#334155;
+                border:1px solid #CBD5E1; border-radius:8px;
+                font-size:13px; font-weight:600;
             }
-            QPushButton:hover {
-                background-color: #E2E8F0;
-            }
+            QPushButton:hover { background-color:#E2E8F0; }
         """)
 
+        # Styles Update
         self.save_config_button.setStyleSheet("""
             QPushButton {
-                background-color: #6366F1;
-                color: white;
-                border: none;
-                border-radius: 8px;
-                font-size: 13px;
-                font-weight: 600;
+                background-color:#6366F1; color:white;
+                border:none; border-radius:8px;
+                font-size:13px; font-weight:600;
             }
-            QPushButton:hover {
-                background-color: #4F46E5;
-            }
+            QPushButton:hover { background-color:#4F46E5; }
         """)
 
-        buttons_layout.addStretch()
-        buttons_layout.addWidget(self.reload_config_button)
-        buttons_layout.addWidget(self.save_config_button)
+
+        # Add all buttons to the same line
+        actions_layout.addWidget(self.start_calibration_button)
+        actions_layout.addWidget(self.accuracy_test_button)
+        actions_layout.addStretch()
+        actions_layout.addWidget(self.reload_config_button)
+        actions_layout.addWidget(self.save_config_button)
 
         cl.addSpacing(12)
-        cl.addLayout(buttons_layout)
+        cl.addLayout(actions_layout)
 
         v.addWidget(card)
         v.addStretch()
 
         # CONNECTIONS
+        self.start_calibration_button.clicked.connect(self.start_four_point_calibration)
+        self.accuracy_test_button.clicked.connect(self.start_accuracy_test)
         self.reload_config_button.clicked.connect(
             self.load_settings_config
         )
@@ -2732,130 +3131,7 @@ class MainWindow(QMainWindow):
 
             self.pdf_viewer.set_fullscreen_mode(False)
 
-    # INIT CAMERA AND CHARGER LA CALIBRATION
-    def start_hand_tracking(self):
 
-        try:
-            # Read project configuration
-            config = read_config()
-
-            # Load saved homography
-            project_dir = Path(__file__).resolve().parent
-
-            calibration_path = (
-                project_dir / config["calibration_file"]
-            )
-
-            self.calibration = load_calibration(
-                calibration_path
-            )
-
-            # Open camera
-            self.camera = cv2.VideoCapture(
-                config["camera_index"]
-            )
-
-            self.camera.set(
-                cv2.CAP_PROP_FRAME_WIDTH,
-                config["camera_width"]
-            )
-
-            self.camera.set(
-                cv2.CAP_PROP_FRAME_HEIGHT,
-                config["camera_height"]
-            )
-
-            if not self.camera.isOpened():
-                raise RuntimeError(
-                    "Unable to open the camera."
-                )
-
-            # Initialize MediaPipe
-            self.hand_detector = HandDetector(
-                alpha=0.5,
-                min_detection_confidence=0.6,
-                min_tracking_confidence=0.5,
-                require_pointing=False
-            )
-
-            print("Calibration canvas:",
-                  self.calibration["canvas_width"],
-                  "x",
-                  self.calibration["canvas_height"])
-
-            print("Actual BoardCanvas:",
-                  self.canvas.width(),
-                  "x",
-                  self.canvas.height())
-            
-            # Start processing frames
-            self.hand_timer.start(30)
-
-            self.status_value.setText(
-                "● Hand tracking active"
-            )
-
-        except Exception as error:
-
-            if self.camera is not None:
-                self.camera.release()
-                self.camera = None
-
-            QMessageBox.critical(
-                self,
-                "Hand Tracking Error",
-                str(error)
-            )
-
-    # détecter l'index et transformer ses coordonnées
-    def update_hand_pointer(self):
-
-        if self.camera is None or self.hand_detector is None:
-         return
-
-        success, frame = self.camera.read()
-
-        if not success:
-         self.pointer_overlay.set_pointer_position(None)
-         return
-
-        # 1. Detect index fingertip
-        camera_position = self.hand_detector.detect(frame)
-
-        if camera_position is None:
-         self.pointer_overlay.set_pointer_position(None)
-         return
-
-        x_camera, y_camera = camera_position
-
-        # 2. Apply homography
-        canvas_position = camera_to_canvas( x_camera, y_camera, self.calibration)
-
-        if canvas_position is None:
-          self.pointer_overlay.set_pointer_position(None)
-          return
-
-        x_calibrated, y_calibrated = canvas_position
-
-        # 3. Map calibrated coordinates to the full application surface
-        calibrated_width = self.calibration["canvas_width"]
-        calibrated_height = self.calibration["canvas_height"]
-
-        surface_width = self.root_widget.width()
-        surface_height = self.root_widget.height()
-
-        x_surface = ( x_calibrated * surface_width / calibrated_width)
-        y_surface = (y_calibrated * surface_height / calibrated_height)
-
-        # 4. Display global pointer
-        self.pointer_overlay.set_pointer_position((x_surface, y_surface)) 
-
-        # Mia a joure le vrai curseur Crée un point avec la position de ton doigt. Elle est calculée par la calibration ensuite convertit cette position en coordonnées de l'écran entier.
-        global_pos = self.root_widget.mapToGlobal(
-            QPoint(int(x_surface), int(y_surface))
-        )
-        #Place le vrai curseur de la souris à cette position.
-        QCursor.setPos(global_pos)
     
     # libérer les ressources lorsque l'application se ferme
     def closeEvent(self, event):
