@@ -8,7 +8,7 @@ Tests de robustesse de detection_hand.py
 import sys
 import time
 import numpy as np
-from detection_hand import (validate_frame, PointerStabilizer,
+from Detection.detection_hand import (validate_frame, PointerStabilizer,
                             TRACKING, HOLDING, LOST)
 
 
@@ -74,7 +74,7 @@ def test_jitter_reduction():
 
 def test_detector_robustness():
     try:
-        from detection_hand import HandDetector
+        from Detection.detection_hand import HandDetector
         det = HandDetector()
     except ImportError as e:
         print("[SKIP] HandDetector (MediaPipe indisponible) :", e)
@@ -94,7 +94,7 @@ def test_detector_robustness():
 def live_measure(seconds=15):
     """Mesures pour le rapport. Garde la main IMMOBILE devant la caméra les 15 s."""
     import cv2
-    from detection_hand import HandDetector
+    from Detection.detection_hand import HandDetector
     det = HandDetector()
     cap = cv2.VideoCapture(0)
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
